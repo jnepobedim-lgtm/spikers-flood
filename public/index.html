@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="ru" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🏐 Spikers Flood 🏐</title>
+    <meta name="description" content="Ч/Б волейбольный хаб: чат, гайды и мини-игры.">
+    <meta name="theme-color" content="#050505">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8F%90%3C/text%3E%3C/svg%3E">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+                        mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace']
+                    },
+                    colors: {
+                        noirBg: '#050505',
+                        noirPanel: '#0f0f0f',
+                        noirCard: '#171717',
+                        noirHover: '#222222',
+                        noirBorder: '#2a2a2a'
+                    }
+                }
+            }
+        };
+    </script>
+    <link rel="stylesheet" href="/styles.css">
+    <script type="module" src="/app.js"></script>
+</head>
+<body class="bg-noirBg text-white w-screen flex flex-col overflow-hidden">
+
+    <!-- ==================== ЭКРАН ВХОДА ПО НИКНЕЙМУ ==================== -->
+    <div id="entryOverlay" class="fixed inset-0 z-50 bg-black/95 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+        <div class="bg-noirPanel border border-noirBorder rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl my-auto anim-in">
+
+            <!-- Ч/Б Манга-баннер с волейбольной сеткой -->
+            <div class="relative h-32 sm:h-36 bg-[#0f0f0f] border-b border-noirBorder flex flex-col items-center justify-end p-4 overflow-hidden">
+                <svg class="absolute inset-0 w-full h-full opacity-20 pointer-events-none" viewBox="0 0 600 160" preserveAspectRatio="none">
+                    <defs>
+                        <pattern id="volleyballNet" width="24" height="24" patternUnits="userSpaceOnUse">
+                            <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#ffffff" stroke-width="1.2" />
+                        </pattern>
+                    </defs>
+                    <rect x="0" y="0" width="600" height="118" fill="url(#volleyballNet)" />
+                    <line x1="0" y1="34" x2="600" y2="48" stroke="#ffffff" stroke-width="3" />
+                    <line x1="0" y1="118" x2="600" y2="118" stroke="#ffffff" stroke-width="2" />
+                </svg>
+
+                <!-- Монохромный силуэт спайкера в козырьке -->
+                <svg class="absolute right-4 bottom-0 h-28 w-28 opacity-25 pointer-events-none" viewBox="0 0 120 120">
+                    <circle cx="62" cy="46" r="16" fill="#ffffff" />
+                    <path d="M40 37 Q62 24 88 34 L94 40 Q62 32 42 42 Z" fill="#ffffff" />
+                    <path d="M36 112 Q44 68 64 64 Q86 62 98 34 L106 40 Q90 74 72 82 L82 112 Z" fill="#ffffff" />
+                    <circle cx="96" cy="24" r="10" fill="none" stroke="#ffffff" stroke-width="2.5" />
+                </svg>
+
+                <div class="relative z-10 flex items-center gap-2.5">
+                    <span class="text-2xl bw-icon">🏐</span>
+                    <h1 class="text-2xl sm:text-3xl font-black tracking-wide manga-title lowercase">spikers flood</h1>
+                    <span class="text-2xl bw-icon">🏐</span>
+                </div>
+                <div class="relative z-10 mt-1.5 px-3 py-0.5 rounded-full bg-noirCard border border-noirBorder text-[11px] font-bold tracking-wider uppercase text-zinc-300">
+                    🏐 Единый открытый хаб • Вход по никнейму
+                </div>
+            </div>
+
+            <div class="p-4 sm:p-6 space-y-4">
+                <div id="entryAlertBox" class="hidden p-3 rounded-2xl bg-noirCard border border-white/40 text-xs font-semibold text-white flex items-center gap-2">
+                    <span class="bw-icon">⚠️</span>
+                    <span id="entryAlertText"></span>
+                </div>
+
+                <!-- Форма прямого входа по никнейму -->
+                <form id="nicknameEntryForm" class="space-y-4">
+                    <div>
+                        <label class="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
+                            Ваш никнейм
+                        </label>
+                        <input type="text" id="entryNicknameInput" required maxlength="24" placeholder="Введите ваш ник..."
+                            class="w-full bg-noirCard border border-noirBorder focus:border-white rounded-2xl px-4 py-3 text-sm text-white placeholder-zinc-600 outline-none">
+                    </div>
+
+                    <button type="submit"
+                        class="w-full py-3.5 px-4 rounded-2xl bg-white hover:bg-zinc-200 text-black font-black text-sm tracking-wide transition cursor-pointer">
+                        Войти в Spikers Flood →
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== МОДАЛЬНОЕ ОКНО: СОЗДАНИЕ ОПРОСА ==================== -->
+    <div id="pollModal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-noirPanel border border-noirBorder rounded-3xl w-full max-w-md p-5 sm:p-6 space-y-4 shadow-2xl anim-in">
+            <div class="flex items-center justify-between border-b border-noirBorder pb-3">
+                <h3 class="text-base font-black text-white flex items-center gap-2">
+                    <span class="bw-icon">📊</span> Создать опрос
+                </h3>
+                <button type="button" onclick="closeModal('pollModal')" class="w-8 h-8 rounded-full bg-noirCard border border-noirBorder text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer">✕</button>
+            </div>
+            <form id="pollForm" class="space-y-3">
+                <div>
+                    <label class="block text-xs font-bold text-zinc-400 mb-1">Вопрос</label>
+                    <input type="text" id="pollQuestionInput" required maxlength="100" placeholder="Например: Кто тащит сильнее — Нишикава или Рауль?"
+                        class="w-full bg-noirCard border border-noirBorder focus:border-white rounded-xl px-3.5 py-2.5 text-sm text-white outline-none">
+                </div>
+                <div class="space-y-2">
+                    <label class="block text-xs font-bold text-zinc-400">Варианты ответа</label>
+                    <input type="text" class="poll-option-field w-full bg-noirCard border border-noirBorder rounded-xl px-3.5 py-2 text-sm text-white outline-none" required maxlength="50" placeholder="Вариант 1">
+                    <input type="text" class="poll-option-field w-full bg-noirCard border border-noirBorder rounded-xl px-3.5 py-2 text-sm text-white outline-none" required maxlength="50" placeholder="Вариант 2">
+                    <input type="text" class="poll-option-field w-full bg-noirCard border border-noirBorder rounded-xl px-3.5 py-2 text-sm text-white outline-none" maxlength="50" placeholder="Вариант 3 (необязательно)">
+                    <input type="text" class="poll-option-field w-full bg-noirCard border border-noirBorder rounded-xl px-3.5 py-2 text-sm text-white outline-none" maxlength="50" placeholder="Вариант 4 (необязательно)">
+                </div>
+                <button type="submit" class="w-full py-3 rounded-xl bg-white hover:bg-zinc-200 text-black font-black text-sm cursor-pointer">
+                    Опубликовать опрос 📊
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- ==================== МОДАЛЬНОЕ ОКНО: НОВЫЙ ГАЙД ==================== -->
+    <div id="guideModal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-noirPanel border border-noirBorder rounded-3xl w-full max-w-lg p-5 sm:p-6 space-y-4 shadow-2xl anim-in">
+            <div class="flex items-center justify-between border-b border-noirBorder pb-3">
+                <h3 class="text-base font-black text-white flex items-center gap-2">
+                    <span class="bw-icon">📘</span> Добавить совет или гайд
+                </h3>
+                <button type="button" onclick="closeModal('guideModal')" class="w-8 h-8 rounded-full bg-noirCard border border-noirBorder text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer">✕</button>
+            </div>
+            <form id="guideForm" class="space-y-3">
+                <div>
+                    <label class="block text-xs font-bold text-zinc-400 mb-1">Заголовок</label>
+                    <input type="text" id="guideTitleInput" required maxlength="75" placeholder="Например: Как не терять темп при приёме от Со Сары"
+                        class="w-full bg-noirCard border border-noirBorder focus:border-white rounded-xl px-3.5 py-2.5 text-sm text-white outline-none">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-zinc-400 mb-1">Категория</label>
+                    <select id="guideCategoryInput" class="w-full bg-noirCard border border-noirBorder rounded-xl px-3.5 py-2.5 text-sm text-white outline-none">
+                        <option value="Механика и Тайминг">⚡ Механика и Тайминг</option>
+                        <option value="Персонажи и Билды">🏐 Персонажи и Билды</option>
+                        <option value="Тактика команды">🎯 Тактика команды</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-zinc-400 mb-1">Текст совета / гайда</label>
+                    <textarea id="guideBodyInput" required rows="4" maxlength="650" placeholder="Опиши тайминги, статы или комбинацию..."
+                        class="w-full bg-noirCard border border-noirBorder focus:border-white rounded-xl px-3.5 py-2.5 text-sm text-white outline-none resize-none"></textarea>
+                </div>
+                <button type="submit" class="w-full py-3 rounded-xl bg-white hover:bg-zinc-200 text-black font-black text-sm cursor-pointer">
+                    Сохранить гайд в базу 📘
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- ==================== ОСНОВНОЙ ИНТЕРФЕЙС ЕДИНОГО ХАБА ==================== -->
+    <div id="mainWorkspace" class="flex-1 flex h-full w-full overflow-hidden relative blur-sm pointer-events-none transition-all duration-300">
+
+        <!-- Мобильный фон при открытых боковых панелях -->
+        <div id="drawerBackdrop" onclick="closeAllDrawers()" class="hidden fixed inset-0 bg-black/75 z-30 xl:hidden"></div>
+
+        <!-- 1. ЛЕВАЯ ПАНЕЛЬ: БАННЕР, ВЕТКИ, УЧАСТНИКИ -->
+        <aside id="leftDrawer" class="fixed lg:static inset-y-0 left-0 z-40 w-80 bg-noirPanel border-r border-noirBorder flex flex-col transform -translate-x-full lg:translate-x-0 transition-transform duration-200 shrink-0">
+            <!-- Ч/Б Баннер группы с волейбольной сеткой -->
+            <div class="relative bg-noirPanel border-b border-noirBorder p-4 overflow-hidden shrink-0">
+                <svg class="absolute inset-0 w-full h-full opacity-15 pointer-events-none" viewBox="0 0 320 140" preserveAspectRatio="none">
+                    <defs>
+                        <pattern id="sideNetPattern" width="18" height="18" patternUnits="userSpaceOnUse">
+                            <path d="M 18 0 L 0 0 0 18" fill="none" stroke="#ffffff" stroke-width="1" />
+                        </pattern>
+                    </defs>
+                    <rect x="0" y="0" width="320" height="90" fill="url(#sideNetPattern)" />
+                    <line x1="0" y1="28" x2="320" y2="38" stroke="#ffffff" stroke-width="2.5" />
+                </svg>
+
+                <!-- Монохромный силуэт спайкера в козырьке на боковом баннере -->
+                <svg class="absolute right-2 bottom-0 h-20 w-20 opacity-20 pointer-events-none" viewBox="0 0 120 120">
+                    <circle cx="62" cy="46" r="16" fill="#ffffff" />
+                    <path d="M40 37 Q62 24 88 34 L94 40 Q62 32 42 42 Z" fill="#ffffff" />
+                    <path d="M36 112 Q44 68 64 64 Q86 62 98 34 L106 40 Q90 74 72 82 L82 112 Z" fill="#ffffff" />
+                </svg>
+
+                <div class="relative z-10 flex items-center justify-between mb-3">
+                    <span class="px-2.5 py-0.5 rounded-full bg-white text-black text-[10px] font-black uppercase tracking-wider">
+                        🏐 Открытый хаб
+                    </span>
+                    <button type="button" onclick="closeAllDrawers()" class="lg:hidden w-7 h-7 rounded-full bg-noirCard border border-noirBorder text-xs text-white flex items-center justify-center">✕</button>
+                </div>
+
+                <div class="relative z-10 flex items-center gap-3">
+                    <div id="sidebarUserAvatar" class="w-12 h-12 rounded-2xl bg-noirCard border border-white/40 flex items-center justify-center shrink-0">
+                        <!-- Монохромный значок участника -->
+                    </div>
+                    <div class="min-w-0">
+                        <h2 id="sidebarHubName" class="text-sm font-black text-white truncate">🏐 Spikers Flood 🏐</h2>
+                        <div id="sidebarActiveUser" class="text-[11px] text-zinc-400 truncate mt-0.5">Участник: —</div>
+                    </div>
+                </div>
+
+                <div class="relative z-10 grid grid-cols-3 gap-1.5 mt-3">
+                    <button type="button" onclick="copyHubShareLink()" class="py-2 rounded-xl bg-white hover:bg-zinc-200 text-black text-[11px] font-black transition cursor-pointer">
+                        🔗 Друзья
+                    </button>
+                    <button type="button" onclick="switchView('guides')" class="py-2 rounded-xl bg-noirCard hover:bg-noirHover border border-noirBorder text-white text-[11px] font-bold transition cursor-pointer">
+                        📘 Гайды
+                    </button>
+                    <button type="button" onclick="changeNickname()" class="py-2 rounded-xl bg-noirCard hover:bg-noirHover border border-noirBorder text-zinc-300 hover:text-white text-[11px] font-bold transition cursor-pointer">
+                        ✏️ Ник
+                    </button>
+                </div>
+            </div>
+
+            <!-- Ветки чата -->
+            <div class="p-2.5 border-b border-noirBorder space-y-1 shrink-0">
+                <div class="px-2 text-[10px] font-extrabold uppercase tracking-wider text-zinc-500 mb-1">Ветки флуда</div>
+                <button type="button" id="chBtn-general" onclick="selectChannel('general')"
+                    class="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-black bg-white text-black transition cursor-pointer">
+                    <span class="bw-icon">💬</span>
+                    <span>#общий-флуд</span>
+                </button>
+                <button type="button" id="chBtn-tactics" onclick="selectChannel('tactics')"
+                    class="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-zinc-300 hover:bg-noirCard transition cursor-pointer">
+                    <span class="bw-icon">⚡</span>
+                    <span>#тактика-и-билды</span>
+                </button>
+                <button type="button" id="chBtn-media" onclick="selectChannel('media')"
+                    class="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-zinc-300 hover:bg-noirCard transition cursor-pointer">
+                    <span class="bw-icon">🎬</span>
+                    <span>#медиа-архив</span>
+                </button>
+            </div>
+
+            <!-- Список участников в хабе -->
+            <div class="flex-1 overflow-y-auto p-3">
+                <div class="flex items-center justify-between px-1 mb-2">
+                    <span class="text-[10px] font-extrabold uppercase tracking-wider text-zinc-500">Участники онлайн</span>
+                    <span id="membersCountBadge" class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-noirCard border border-noirBorder text-white">0</span>
+                </div>
+                <div id="membersListContainer" class="space-y-1.5"></div>
+            </div>
+        </aside>
+
+        <!-- 2. ЦЕНТРАЛЬНАЯ ЗОНА: ЧАТ ИЛИ СОВЕТЫ И ГАЙДЫ -->
+        <section class="flex-1 flex flex-col min-w-0 bg-noirBg">
+            <!-- Шапка центра -->
+            <header class="h-14 bg-noirPanel border-b border-noirBorder px-3 sm:px-5 flex items-center justify-between gap-2 shrink-0">
+                <div class="flex items-center gap-2 min-w-0">
+                    <button type="button" onclick="openDrawer('leftDrawer')" class="lg:hidden p-2 rounded-xl bg-noirCard border border-noirBorder text-xs font-bold text-white cursor-pointer">
+                        ☰
+                    </button>
+                    <div class="min-w-0">
+                        <h2 id="headerTitleText" class="text-sm sm:text-base font-black text-white truncate">🏐 Spikers Flood 🏐 — #общий-флуд</h2>
+                        <p id="headerSubText" class="text-[11px] text-zinc-400 truncate flex items-center gap-1.5">
+                            <span id="liveSyncDot" class="inline-block w-2 h-2 rounded-full bg-white transition-transform duration-200"></span>
+                            <span id="syncStatusText">Подключение…</span>
+                        </p>
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" onclick="copyHubShareLink()"
+                        class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-black transition cursor-pointer">
+                        🔗 <span class="hidden sm:inline">Друзья</span>
+                    </button>
+                    <button type="button" id="topBtnChat" onclick="switchView('chat')"
+                        class="px-2.5 py-1.5 rounded-xl bg-noirCard border border-white text-white text-xs font-extrabold cursor-pointer">
+                        💬 Чат
+                    </button>
+                    <button type="button" id="topBtnGuides" onclick="switchView('guides')"
+                        class="px-2.5 py-1.5 rounded-xl bg-noirCard border border-noirBorder text-zinc-400 hover:text-white text-xs font-bold cursor-pointer">
+                        📘 Гайды
+                    </button>
+                    <button type="button" onclick="openDrawer('rightDrawer')" class="xl:hidden px-2.5 py-1.5 rounded-xl bg-noirCard border border-noirBorder text-xs font-bold text-white cursor-pointer">
+                        🎮 <span class="hidden sm:inline">Мини-игры</span>
+                    </button>
+                </div>
+            </header>
+
+            <!-- ВКЛАДКА ЧАТА -->
+            <div id="chatTabPanel" class="flex-1 flex flex-col min-h-0">
+                <!-- Лента сообщений -->
+                <div id="chatFeedContainer" class="flex-1 overflow-y-auto p-3 sm:p-5 space-y-3"></div>
+
+                <!-- Строка ответа на сообщение -->
+                <div id="replyBar" class="hidden mx-3 sm:mx-5 mb-1 px-3 py-1.5 rounded-xl bg-noirCard border-l-4 border-white flex items-center justify-between text-xs">
+                    <div class="min-w-0">
+                        <span class="font-extrabold text-white">Ответ для <span id="replyAuthorLabel"></span>:</span>
+                        <span id="replySnippetLabel" class="text-zinc-400 ml-1 truncate"></span>
+                    </div>
+                    <button type="button" onclick="clearReplyTarget()" class="text-zinc-400 hover:text-white ml-2 cursor-pointer">✕</button>
+                </div>
+
+                <!-- Панель вложений (Фото / Видео / Опрос / Ссылка) -->
+                <div id="attachPanel" class="hidden mx-3 sm:mx-5 mb-2 p-3 rounded-2xl bg-noirPanel border border-noirBorder space-y-2.5 anim-in">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-extrabold text-white">Прикрепить в хаб</span>
+                        <button type="button" onclick="toggleAttachPanel()" class="text-xs text-zinc-400 hover:text-white cursor-pointer">✕</button>
+                    </div>
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-bold">
+                        <label class="flex items-center justify-center gap-1.5 p-2.5 rounded-xl bg-noirCard hover:bg-noirHover border border-noirBorder cursor-pointer text-white">
+                            <span class="bw-icon">🖼️</span>
+                            <span>Фото</span>
+                            <input type="file" id="photoFileInput" accept="image/*" class="hidden" onchange="onPhotoSelected(event)">
+                        </label>
+                        <label class="flex items-center justify-center gap-1.5 p-2.5 rounded-xl bg-noirCard hover:bg-noirHover border border-noirBorder cursor-pointer text-white">
+                            <span class="bw-icon">🎥</span>
+                            <span>Видео</span>
+                            <input type="file" id="videoFileInput" accept="video/*" class="hidden" onchange="onVideoSelected(event)">
+                        </label>
+                        <button type="button" onclick="toggleAttachPanel(); openModal('pollModal');"
+                            class="flex items-center justify-center gap-1.5 p-2.5 rounded-xl bg-noirCard hover:bg-noirHover border border-noirBorder cursor-pointer text-white">
+                            <span class="bw-icon">📊</span>
+                            <span>Опрос</span>
+                        </button>
+                        <button type="button" onclick="toggleUrlRow()"
+                            class="flex items-center justify-center gap-1.5 p-2.5 rounded-xl bg-noirCard hover:bg-noirHover border border-noirBorder cursor-pointer text-white">
+                            <span class="bw-icon">🔗</span>
+                            <span>Ссылка</span>
+                        </button>
+                    </div>
+                    <div id="mediaAttachWarning" class="hidden p-2 rounded-xl bg-noirBg border border-white/40 text-[11px] font-semibold text-white"></div>
+                    <div id="mediaUrlRow" class="hidden flex gap-2 pt-1">
+                        <input type="url" id="mediaUrlInput" placeholder="https://... (ссылка на картинку или видео)"
+                            class="flex-1 bg-noirBg border border-noirBorder focus:border-white rounded-xl px-3 py-2 text-xs text-white outline-none">
+                        <button type="button" onclick="sendMediaUrl()" class="px-3.5 py-2 rounded-xl bg-white text-black font-black text-xs cursor-pointer">
+                            Отправить
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Панель записи голосового сообщения -->
+                <div id="voiceBar" class="hidden mx-3 sm:mx-5 mb-2 p-3 rounded-2xl bg-noirCard border border-white/40 flex items-center justify-between gap-2 anim-in">
+                    <div class="flex items-center gap-2">
+                        <span class="w-2.5 h-2.5 rounded-full bg-white rec-pulse"></span>
+                        <span class="text-xs font-extrabold text-white">Запись голосового...</span>
+                        <span id="voiceElapsed" class="px-2 py-0.5 rounded bg-white text-black font-mono text-xs font-black">00:00</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <button type="button" onclick="cancelVoice()" class="px-3 py-1.5 rounded-xl bg-noirBg border border-noirBorder text-xs font-bold text-zinc-300 cursor-pointer">
+                            Отмена
+                        </button>
+                        <button type="button" onclick="finishVoice(true)" class="px-3.5 py-1.5 rounded-xl bg-white text-black text-xs font-black cursor-pointer">
+                            Отправить 🎤
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Строка быстрых ч/б стикеров -->
+                <div class="px-3 sm:px-5 pt-2 bg-noirPanel flex items-center gap-1.5 overflow-x-auto shrink-0">
+                    <span class="text-[10px] font-bold uppercase text-zinc-500 mr-1 shrink-0">Стикеры:</span>
+                    <button type="button" onclick="sendStickerMessage('🏐💥 SPIKE!')" class="px-2.5 py-1 rounded-lg bg-noirCard hover:bg-noirHover border border-noirBorder text-[11px] font-bold text-white shrink-0 cursor-pointer">🏐💥 SPIKE!</button>
+                    <button type="button" onclick="sendStickerMessage('⚡ 4.00m JUMP')" class="px-2.5 py-1 rounded-lg bg-noirCard hover:bg-noirHover border border-noirBorder text-[11px] font-bold text-white shrink-0 cursor-pointer">⚡ 4.00m JUMP</button>
+                    <button type="button" onclick="sendStickerMessage('🛡️ BLOCKED!')" class="px-2.5 py-1 rounded-lg bg-noirCard hover:bg-noirHover border border-noirBorder text-[11px] font-bold text-white shrink-0 cursor-pointer">🛡️ BLOCKED!</button>
+                    <button type="button" onclick="sendStickerMessage('🔥 GG WP')" class="px-2.5 py-1 rounded-lg bg-noirCard hover:bg-noirHover border border-noirBorder text-[11px] font-bold text-white shrink-0 cursor-pointer">🔥 GG WP</button>
+                </div>
+
+                <!-- Форма отправки текста -->
+                <form id="chatForm" class="p-2.5 sm:p-3.5 bg-noirPanel border-t border-noirBorder flex items-center gap-2 shrink-0">
+                    <button type="button" onclick="toggleAttachPanel()" title="Фото, видео, опрос, ссылка"
+                        class="p-2.5 sm:p-3 rounded-2xl bg-noirCard hover:bg-noirHover border border-noirBorder text-base cursor-pointer shrink-0">
+                        <span class="bw-icon">📎</span>
+                    </button>
+                    <input type="text" id="chatInput" autocomplete="off" placeholder="Написать сообщение в Spikers Flood..."
+                        class="flex-1 bg-noirCard border border-noirBorder focus:border-white rounded-2xl px-3.5 py-2.5 sm:py-3 text-sm text-white placeholder-zinc-500 outline-none">
+                    <button type="button" onclick="startVoice()" title="Записать голосовое сообщение"
+                        class="p-2.5 sm:p-3 rounded-2xl bg-noirCard hover:bg-noirHover border border-noirBorder text-base cursor-pointer shrink-0">
+                        <span class="bw-icon">🎤</span>
+                    </button>
+                    <button type="submit" class="px-4 py-2.5 sm:py-3 rounded-2xl bg-white hover:bg-zinc-200 text-black font-black text-sm cursor-pointer shrink-0">
+                        ➤
+                    </button>
+                </form>
+            </div>
+
+            <!-- ВКЛАДКА «СОВЕТЫ И ГАЙДЫ» -->
+            <div id="guidesTabPanel" class="hidden flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
+                <div class="bg-noirPanel border border-noirBorder rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                        <span class="px-2.5 py-0.5 rounded-full bg-white text-black text-[10px] font-black uppercase">База знаний хаба</span>
+                        <h3 class="text-lg sm:text-xl font-black text-white mt-1.5">📘 Советы и Гайды</h3>
+                        <p class="text-xs text-zinc-400 mt-0.5">Разборы механик, таймингов прыжка и командных связок.</p>
+                    </div>
+                    <button type="button" onclick="openModal('guideModal')" class="px-4 py-2.5 rounded-2xl bg-white hover:bg-zinc-200 text-black font-black text-xs sm:text-sm cursor-pointer shrink-0">
+                        + Новый гайд
+                    </button>
+                </div>
+
+                <div id="guidesListContainer" class="grid grid-cols-1 md:grid-cols-2 gap-3.5"></div>
+            </div>
+        </section>
+
+        <!-- 3. ПРАВАЯ ПАНЕЛЬ: ИГРОВАЯ АРЕНА -->
+        <aside id="rightDrawer" class="fixed xl:static inset-y-0 right-0 z-40 w-full sm:w-96 bg-noirPanel border-l border-noirBorder flex flex-col transform translate-x-full xl:translate-x-0 transition-transform duration-200 shrink-0">
+            <div class="p-4 border-b border-noirBorder flex items-center justify-between shrink-0">
+                <div>
+                    <h3 class="text-sm sm:text-base font-black text-white flex items-center gap-1.5">
+                        <span class="bw-icon">🎮</span> Мини-игры
+                    </h3>
+                    <p class="text-[11px] text-zinc-400">4 мини-игры внутри хаба</p>
+                </div>
+                <button type="button" onclick="closeAllDrawers()" class="xl:hidden w-8 h-8 rounded-full bg-noirCard border border-noirBorder text-xs text-white flex items-center justify-center">✕</button>
+            </div>
+
+            <!-- Переключатель мини-игр -->
+            <div class="grid grid-cols-4 gap-1.5 p-2 bg-noirBg border-b border-noirBorder shrink-0">
+                <button type="button" id="gBtn-spike" onclick="selectGame('spike')" class="py-2 px-1 rounded-xl bg-white text-black text-[11px] font-black cursor-pointer">
+                    🏐 Спайк
+                </button>
+                <button type="button" id="gBtn-pvp" onclick="selectGame('pvp')" class="py-2 px-1 rounded-xl bg-noirCard text-zinc-400 hover:text-white border border-noirBorder text-[11px] font-bold cursor-pointer">
+                    ⚔️ PvP 3×3
+                </button>
+                <button type="button" id="gBtn-td" onclick="selectGame('td')" class="py-2 px-1 rounded-xl bg-noirCard text-zinc-400 hover:text-white border border-noirBorder text-[11px] font-bold cursor-pointer">
+                    🎭 П/Д
+                </button>
+                <button type="button" id="gBtn-quiz" onclick="selectGame('quiz')" class="py-2 px-1 rounded-xl bg-noirCard text-zinc-400 hover:text-white border border-noirBorder text-[11px] font-bold cursor-pointer">
+                    🧠 Квиз
+                </button>
+            </div>
+
+            <div class="flex-1 overflow-y-auto p-4 space-y-4">
+                <!-- Игра 1: Идеальный Спайк -->
+                <div id="gamePanel-spike" class="bg-noirCard border border-noirBorder rounded-2xl p-4 space-y-3 text-center anim-in">
+                    <div class="flex items-center justify-between text-xs">
+                        <span class="font-black text-white">⚡ ИДЕАЛЬНЫЙ СПАЙК</span>
+                        <span class="px-2 py-0.5 rounded bg-noirBg border border-noirBorder font-mono text-white">
+                        Серия: <strong id="spikeStreakVal">0</strong> (Рекорд: <strong id="spikeBestVal">0</strong>)
+                        </span>
+                    </div>
+                    <p class="text-xs text-zinc-400">Жми «УДАР!» ровно когда маркер в белой зоне на шкале.</p>
+                    <canvas id="spikeArenaCanvas" class="w-full h-44 rounded-xl border border-noirBorder bg-noirBg block"></canvas>
+                    <div id="spikeStatusMsg" class="text-xs font-extrabold text-white min-h-[18px]">Готов к подаче</div>
+                    <button type="button" onclick="hitSpikeBall()" class="w-full py-3 rounded-2xl bg-white hover:bg-zinc-200 text-black font-black text-sm cursor-pointer">
+                        🏐 УДАР!
+                    </button>
+                    <button type="button" onclick="postSpikeToChat()" class="w-full py-2 rounded-xl bg-noirBg hover:bg-noirHover border border-noirBorder text-xs font-bold text-white cursor-pointer">
+                        Опубликовать рекорд в чат
+                    </button>
+                </div>
+
+                <!-- Игра 2: Онлайн PvP 3x3 -->
+                <div id="gamePanel-pvp" class="hidden bg-noirCard border border-noirBorder rounded-2xl p-4 space-y-3 text-center anim-in">
+                    <div class="flex items-center justify-between text-xs">
+                        <span class="font-black text-white">⚔️ ОНЛАЙН PVP 3×3</span>
+                        <span class="px-2 py-0.5 rounded bg-white text-black font-mono font-black text-[10px]">LIVE</span>
+                    </div>
+                    <div id="pvpPlayersInfo" class="p-2 rounded-xl bg-noirBg border border-noirBorder text-xs text-zinc-300">
+                        ✕: <strong id="pvpXName" class="text-white">—</strong> • ◯: <strong id="pvpOName" class="text-white">—</strong>
+                    </div>
+                    <div id="pvpTurnStatus" class="text-xs font-extrabold text-white">Создай дуэль или присоединись</div>
+                    <div id="pvpCellsGrid" class="grid grid-cols-3 gap-2 max-w-[228px] mx-auto"></div>
+                    <div class="grid grid-cols-2 gap-2 pt-1">
+                        <button type="button" onclick="startPvpGame(false)" class="py-2.5 rounded-xl bg-white hover:bg-zinc-200 text-black font-black text-xs cursor-pointer">
+                            🌐 Дуэль онлайн
+                        </button>
+                        <button type="button" onclick="startPvpGame(true)" class="py-2.5 rounded-xl bg-noirBg hover:bg-noirHover border border-noirBorder text-white font-bold text-xs cursor-pointer">
+                            🤖 Против Бота
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Игра 3: Правда или Действие -->
+                <div id="gamePanel-td" class="hidden bg-noirCard border border-noirBorder rounded-2xl p-4 space-y-3 text-center anim-in">
+                    <div class="text-xs font-black text-white">🎭 ПРАВДА ИЛИ ДЕЙСТВИЕ</div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button type="button" onclick="pickTruthOrDare('truth')" class="py-2.5 rounded-xl bg-noirBg hover:bg-noirHover border border-noirBorder text-white font-bold text-xs cursor-pointer">
+                            🤔 Правда
+                        </button>
+                        <button type="button" onclick="pickTruthOrDare('dare')" class="py-2.5 rounded-xl bg-white hover:bg-zinc-200 text-black font-black text-xs cursor-pointer">
+                            🔥 Действие
+                        </button>
+                    </div>
+                    <div class="bg-noirBg border border-noirBorder rounded-2xl p-3 text-left space-y-2">
+                        <div id="tdModeBadge" class="text-[10px] font-mono uppercase text-zinc-400">Карточка не выбрана</div>
+                        <p id="tdPromptText" class="text-xs text-white min-h-[40px]">Нажми «Правда» или «Действие».</p>
+                        <div id="tdAnswerBox" class="hidden space-y-2 pt-2 border-t border-noirBorder">
+                            <input type="text" id="tdAnswerInput" placeholder="Твой ответ для хаба..."
+                                class="w-full bg-noirCard border border-noirBorder rounded-xl px-3 py-2 text-xs text-white outline-none">
+                            <button type="button" onclick="sendTdAnswerToChat()" class="w-full py-2 rounded-xl bg-white text-black font-black text-xs cursor-pointer">
+                                Отправить в чат
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Игра 4: Spike-Викторина -->
+                <div id="gamePanel-quiz" class="hidden bg-noirCard border border-noirBorder rounded-2xl p-4 space-y-3 anim-in">
+                    <div class="flex items-center justify-between text-xs">
+                        <span class="font-black text-white">🧠 SPIKE-ВИКТОРИНА</span>
+                        <span class="px-2 py-0.5 rounded bg-white text-black font-mono font-black">Очки: <strong id="quizScoreVal">0</strong></span>
+                    </div>
+                    <div id="quizQuestionBox" class="p-3 rounded-xl bg-noirBg border border-noirBorder text-xs font-bold text-white"></div>
+                    <div id="quizOptionsBox" class="space-y-2"></div>
+                    <div id="quizFeedbackBox" class="hidden p-2 rounded-xl text-center text-xs font-extrabold"></div>
+                    <button type="button" onclick="postQuizScoreToChat()" class="w-full py-2.5 rounded-xl bg-white hover:bg-zinc-200 text-black font-black text-xs cursor-pointer">
+                        Поделиться счётом в чате
+                    </button>
+                </div>
+            </div>
+        </aside>
+    </div>
+
+    <!-- ==================== ПРОСМОТР ФОТО ==================== -->
+    <div id="lightboxModal" onclick="closeModal('lightboxModal')" class="hidden fixed inset-0 z-50 bg-black/95 flex flex-col items-center justify-center gap-3 p-4 cursor-pointer">
+        <div id="lightboxBody" class="flex items-center justify-center max-w-full"></div>
+        <button type="button" class="px-4 py-2 rounded-xl bg-white text-black text-xs font-black">Закрыть ✕</button>
+    </div>
+
+    <!-- Всплывающие уведомления (видны и на телефоне) -->
+    <div id="appToast" role="status" class="hidden fixed top-3 left-1/2 -translate-x-1/2 z-[60] max-w-[92vw] px-4 py-2 rounded-xl bg-white text-black text-xs font-black text-center shadow-2xl"></div>
+</body>
+</html>
