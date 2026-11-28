@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "spikers-flood",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+  "observability": { "enabled": true }
+
+  // БАЗА ДАННЫХ (см. README, шаг 3).
+  // Чтобы включить: поставьте запятую после строки "observability",
+  // уберите // у строк ниже и вставьте свой database_id.
+  //
+  // "d1_databases": [
+  //   {
+  //     "binding": "DB",
+  //     "database_name": "spikers-flood",
+  //     "database_id": "ВСТАВЬТЕ-ID-СЮДА",
+  //     "migrations_dir": "migrations"
+  //   }
+  // ]
+}
