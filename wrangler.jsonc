@@ -7,7 +7,7 @@
     {
       "binding": "DB",
       "database_name": "spikers-flood",
-      "database_id": "e6e2d176-4adf-403d-bd0d-d26506aa68eb",
+      "database_id": "e569bfa1-c1cb-4e1f-800d-716332b58500",
       "migrations_dir": "migrations"
     }
   ]
