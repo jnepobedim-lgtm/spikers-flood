@@ -12,21 +12,8 @@
     {
       "binding": "DB",
       "database_name": "spikers-flood",
-      "database_id": "",
+      "database_id": "e6e2d176-4adf-403d-bd0d-d26506aa68eb",
       "migrations_dir": "migrations"
     }
   ]
-}
-  // БАЗА ДАННЫХ (см. README, шаг 3).
-  // Чтобы включить: поставьте запятую после строки "observability",
-  // уберите // у строк ниже и вставьте свой database_id.
-  //
-  // "d1_databases": [
-  //   {
-  //     "binding": "DB",
-  //     "database_name": "spikers-flood",
-  //     "database_id": "e6e2d176-4adf-403d-bd0d-d26506aa68eb",
-  //     "migrations_dir": "migrations"
-  //   }
-  // ]
 }
