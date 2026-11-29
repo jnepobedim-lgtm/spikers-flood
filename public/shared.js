@@ -15,6 +15,12 @@ export function newId(prefix) {
     return `${prefix}_${randomHex()}`;
 }
 
+// Один публичный канал для всех. Приглашения имеют вид SPIKE-..., поэтому коды не пересекаются.
+export const PUBLIC_CODE = 'PUBLIC';
+export const PUBLIC_NAME = '📢 Spikers Flood';
+// Что в канале может делать подписчик без прав админа
+export const READER_ACTIONS = ['react', 'vote'];
+
 export function newInviteCode() {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 символа, без похожих 0/O и 1/I
     return 'SPIKE-' + [...crypto.getRandomValues(new Uint8Array(8))].map(b => chars[b % 32]).join('');

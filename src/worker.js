@@ -1,6 +1,7 @@
 import {
     buildMessage, buildGuide, applyReaction, applyVote, newMatch, applyMove,
-    newInviteCode, normalizeInvite, cleanHubName
+    newInviteCode, normalizeInvite, cleanHubName,
+    PUBLIC_CODE, PUBLIC_NAME, READER_ACTIONS
 } from '../public/shared.js';
 
 const MAX_BODY_CHARS = 1_600_000;
@@ -37,10 +38,24 @@ async function readBody(request) {
 
 // Хаб по коду приглашения; без верного кода доступа к данным нет
 async function findHub(db, invite) {
+    const code = normalizeInvite(invite);
+    if (code === PUBLIC_CODE) return { code, name: PUBLIC_NAME, admin_id: null }; // записи в таблице не нужно
     const hub = await db.prepare('SELECT code, name, admin_id FROM hubs WHERE code = ?')
-        .bind(normalizeInvite(invite)).first();
+        .bind(code).first();
     if (!hub) throw new HttpError(404, 'Хаб с таким кодом приглашения не найден');
     return hub;
+}
+
+const MIN_ADMIN_CODE = 8;
+
+// Права админа канала: код хранится только в секрете PUBLIC_ADMIN_CODE на Cloudflare
+async function checkAdminCode(request, env) {
+    const sent = request.headers.get('X-Admin-Code');
+    if (!sent) return false;
+    const secret = String(env.PUBLIC_ADMIN_CODE || '').trim();
+    if (secret.length < MIN_ADMIN_CODE) return false;
+    // сравниваются хеши, чтобы время ответа не выдавало код
+    return (await publicId(sent)) === (await publicId(encodeURIComponent(secret)));
 }
 
 const insert = (db, hub, kind, item) =>
@@ -130,7 +145,15 @@ async function route(request, env) {
     }
     if (pathname === '/api/state' && request.method === 'GET') {
         const hub = await findHub(env.DB, decodeURIComponent(request.headers.get('X-Invite') || ''));
-        return json(await getState(env.DB, hub.code, Number(url.searchParams.get('since')) || 0));
+        const state = await getState(env.DB, hub.code, Number(url.searchParams.get('since')) || 0);
+        if (hub.code === PUBLIC_CODE) {
+            // подписчики канала не видят друг друга, только их число
+            const row = await env.DB.prepare('SELECT COUNT(*) AS total FROM members WHERE hub = ? AND last_seen > ?')
+                .bind(hub.code, Date.now() - 120000).first();
+            state.online = row.total;
+            state.members = [];
+        }
+        return json(state);
     }
     if (pathname === '/api/presence' && request.method === 'POST') {
         const { invite, author } = await readBody(request);
@@ -139,11 +162,20 @@ async function route(request, env) {
             `INSERT INTO members (hub, id, nickname, last_seen) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(hub, id) DO UPDATE SET nickname = ?3, last_seen = ?4`
         ).bind(hub.code, author.id, author.nickname, Date.now()).run();
-        return json({ id: author.id, hubName: hub.name, isAdmin: hub.admin_id === author.id });
+        const isAdmin = hub.code === PUBLIC_CODE
+            ? await checkAdminCode(request, env)
+            : hub.admin_id === author.id;
+        return json({ id: author.id, hubName: hub.name, isAdmin });
     }
     if (pathname === '/api/action' && request.method === 'POST') {
         const body = await readBody(request);
         const hub = await findHub(env.DB, body.invite);
+        if (hub.code === PUBLIC_CODE) {
+            if (!READER_ACTIONS.includes(body.action) && !(await checkAdminCode(request, env))) {
+                throw new HttpError(403, 'Писать в канал могут только админы');
+            }
+            body.author.nickname = PUBLIC_NAME; // посты идут от имени канала
+        }
         await handleAction(env.DB, hub.code, body);
         return json({ ok: true });
     }

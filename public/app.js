@@ -1,13 +1,17 @@
 import {
     CHANNELS, REACTIONS, MAX_MEDIA_CHARS,
     buildMessage, buildGuide, applyReaction, applyVote, newMatch, applyMove,
-    randomHex, newInviteCode, normalizeInvite, cleanHubName
+    randomHex, newInviteCode, normalizeInvite, cleanHubName, PUBLIC_CODE
 } from './shared.js';
+import {
+    notifyEnabled, toggleNotifications, resetNotifications, markRead, checkNewMessages
+} from './notify.js';
 
 // ==================== БАЗОВЫЕ ДАННЫЕ ХАБА ====================
 const STORAGE_KEY = 'spikers_flood_v2';
 const CHANNEL_LABELS = { general: '#общий-флуд', tactics: '#тактика-и-билды', media: '#медиа-архив' };
 const POLL_MS = 6000;       // опрос сервера
+const HIDDEN_POLL_MS = 18000; // опрос свёрнутой вкладки
 const PRESENCE_MS = 30000;  // отметка «в сети»
 const MAX_VIDEO_BYTES = 1024 * 1024;
 
@@ -143,10 +147,16 @@ function writeLocal(db, code = appState.hub.code) {
     bus?.postMessage('changed');
 }
 
+const isPublic = () => appState.hub?.code === PUBLIC_CODE;
+const adminCode = () => store.get('spikers_admin_code') || '';
+
 async function api(path, body) {
+    const invite = body?.invite || appState.hub?.code || '';
+    const headers = { 'Content-Type': 'application/json', 'X-Invite': encodeURIComponent(invite) };
+    if (invite === PUBLIC_CODE && adminCode()) headers['X-Admin-Code'] = encodeURIComponent(adminCode());
     const res = await fetch(path, {
         method: body ? 'POST' : 'GET',
-        headers: { 'Content-Type': 'application/json', 'X-Invite': encodeURIComponent(appState.hub?.code || '') },
+        headers,
         body: body ? JSON.stringify(body) : undefined
     });
     const data = await res.json().catch(() => ({}));
@@ -215,6 +225,7 @@ async function doSync() {
         appState.guides = mergeById(appState.guides, data.guides);
         if (data.pvp !== undefined) appState.pvp = data.pvp;
         appState.members = data.members;
+        appState.online = data.online;
     } else {
         const db = readLocal();
         if (!db) return;
@@ -225,12 +236,42 @@ async function doSync() {
     }
     renderAll();
     pulseSyncDot();
+    checkNewMessages({
+        messages: appState.messages,
+        userId: appState.user.id,
+        visibleChannel: visibleChannel(),
+        hubName: appState.hub.name,
+        labels: CHANNEL_LABELS,
+        describe: describeMessage,
+        toast: showToast
+    });
+}
+
+// Канал, который пользователь сейчас видит
+function visibleChannel() {
+    const chatShown = !$('chatTabPanel').classList.contains('hidden');
+    return appState.user && chatShown && !document.hidden ? appState.channel : null;
+}
+
+function describeMessage(msg) {
+    return msg.text || msg.sticker || (msg.type === 'poll' ? `Опрос: ${msg.question}`
+        : msg.type === 'voice' ? 'Голосовое сообщение' : msg.type === 'video' ? 'Видео' : 'Фото');
+}
+
+async function onNotifyClick() {
+    showToast(await toggleNotifications());
 }
 
 async function touchPresence() {
     if (!appState.user) return;
     if (appState.remote) {
-        await api('/api/presence', { invite: appState.hub.code, token: appState.token, nickname: appState.user.nickname });
+        const { hub } = appState;
+        const info = await api('/api/presence', { invite: hub.code, token: appState.token, nickname: appState.user.nickname });
+        // админ-код могли сменить на сервере
+        if (hub === appState.hub && hub.code === PUBLIC_CODE && hub.isAdmin !== info.isAdmin) {
+            hub.isAdmin = info.isAdmin;
+            applyRole();
+        }
     } else {
         const db = readLocal();
         if (!db) return;
@@ -245,6 +286,7 @@ function setSyncStatus(text) {
 }
 
 function onlineStatus() {
+    if (isPublic()) return `Публичный канал • подписчиков онлайн: ${appState.online || 1}`;
     return appState.remote ? 'Приватный хаб • синхронизация онлайн' : 'Локальный режим • только этот браузер';
 }
 
@@ -273,8 +315,10 @@ function init() {
     $('createNicknameInput').value = nickname;
     const invite = new URLSearchParams(location.search).get('invite');
     $('inviteCodeInput').value = normalizeInvite(invite || store.get('spikers_invite'));
+    if ($('inviteCodeInput').value === PUBLIC_CODE && !invite) $('inviteCodeInput').value = '';
 
     $('joinHubForm').addEventListener('submit', handleJoinHub);
+    if (normalizeInvite(invite) === PUBLIC_CODE) queueMicrotask(openPublicChannel);
     $('createHubForm').addEventListener('submit', handleCreateHub);
     $('chatForm').addEventListener('submit', handleSendText);
     $('pollForm').addEventListener('submit', handleCreatePoll);
@@ -285,14 +329,21 @@ function init() {
     if (bus) bus.onmessage = onLocalChange;
     window.addEventListener('storage', onLocalChange);
 
+    let lastPoll = 0;
     setInterval(() => {
-        if (appState.remote && appState.user && !document.hidden) refresh();
+        if (!appState.remote || !appState.user) return;
+        // в свёрнутой вкладке проверяем реже и только если уведомления включены
+        if (document.hidden && (!notifyEnabled() || Date.now() - lastPoll < HIDDEN_POLL_MS)) return;
+        lastPoll = Date.now();
+        refresh();
     }, POLL_MS);
     setInterval(() => {
         if (appState.user && !document.hidden) touchPresence().catch(() => {});
     }, PRESENCE_MS);
     document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && appState.user) touchPresence().then(refresh).catch(() => {});
+        if (document.hidden || !appState.user) return;
+        if (visibleChannel()) markRead(appState.channel);
+        touchPresence().then(refresh).catch(() => {});
     });
 }
 
@@ -348,6 +399,7 @@ function handleJoinHub(e) {
         const code = normalizeInvite($('inviteCodeInput').value);
         const nickname = $('joinNicknameInput').value.trim();
         if (!code || !nickname) throw new Error('Введите код приглашения и никнейм.');
+        if (code === PUBLIC_CODE) return enterPublic(nickname);
         await enterHub(await detectRemote(), code, nickname);
     });
 }
@@ -375,6 +427,68 @@ function handleCreateHub(e) {
     });
 }
 
+// ==================== ПУБЛИЧНЫЙ КАНАЛ ====================
+async function enterPublic(nickname) {
+    const remote = await detectRemote();
+    if (!remote) throw new Error('Публичный канал работает только на сайте с подключённой базой данных.');
+    const name = nickname || $('joinNicknameInput').value.trim() || 'Читатель';
+    await enterHub(remote, PUBLIC_CODE, name);
+}
+
+function openPublicChannel() {
+    submitGate(() => enterPublic());
+}
+
+// Показывает или прячет всё, что доступно только пишущим
+function applyRole() {
+    const channel = isPublic();
+    const admin = Boolean(appState.hub?.isAdmin);
+    document.body.classList.toggle('public-hub', channel);
+    document.body.classList.toggle('readonly', channel && !admin);
+    $('hubTypeBadge').textContent = channel ? '📢 Публичный канал' : '🔒 Приватный хаб';
+    $('sidebarActiveUser').textContent = admin
+        ? `👑 Админ: ${appState.user.nickname}`
+        : `${channel ? 'Подписчик' : 'Участник'}: ${appState.user.nickname}`;
+    $('sidebarInviteCode').textContent = appState.hub.code;
+    $('adminBtn').textContent = admin ? '🚪 Выйти из админов' : '🔑 Стать админом';
+    $('chatInput').placeholder = channel ? 'Новый пост в канал...' : `Написать сообщение в ${appState.hub.name}...`;
+    if (channel && !admin) {
+        clearReplyTarget();
+        closeAttachPanel();
+        closeModal('pollModal');
+        closeModal('guideModal');
+        cancelVoice();
+    }
+    if (channel && !admin && !$('gamePanel-pvp').classList.contains('hidden')) selectGame('spike');
+    updateHeaderTitle();
+}
+
+async function toggleAdmin() {
+    if (!isPublic()) return;
+    if (appState.hub.isAdmin) {
+        store.set('spikers_admin_code', '');
+        appState.hub.isAdmin = false;
+        applyRole();
+        return showToast('Права админа на этом устройстве сняты');
+    }
+    const code = (window.prompt('Введите код админа:') || '').trim();
+    if (!code) return;
+    store.set('spikers_admin_code', code);
+    try {
+        await touchPresence();
+    } catch (err) {
+        store.set('spikers_admin_code', '');
+        return showToast(err.message);
+    }
+    if (appState.hub?.isAdmin) {
+        showToast('👑 Теперь вы админ канала');
+        closeAllDrawers();
+    } else {
+        store.set('spikers_admin_code', '');
+        showToast('Неверный код админа');
+    }
+}
+
 async function enterHub(remote, code, nickname) {
     let userId = appState.token;
     let name;
@@ -396,17 +510,17 @@ async function enterHub(remote, code, nickname) {
         selectChannel('general');
     }
     appState.remote = remote;
+    resetNotifications();
     if (switched) appState.hub = { code, name, isAdmin };
     appState.user = { id: userId, nickname };
     store.set('spikers_nickname', nickname);
     store.set('spikers_invite', code);
 
     $('sidebarHubName').textContent = name;
-    $('sidebarActiveUser').textContent = `${isAdmin ? '👑 Админ' : 'Участник'}: ${nickname}`;
     $('sidebarUserAvatar').innerHTML = buildMemberBadgeSvg(nickname, 'w-11 h-11');
-    $('sidebarInviteCode').textContent = code;
-    $('chatInput').placeholder = `Написать сообщение в ${name}...`;
-    updateHeaderTitle();
+    appState.hub.isAdmin = isAdmin;
+    applyRole();
+    if (code === PUBLIC_CODE) selectChannel('general'); // в канале одна лента
     $('gatekeeperOverlay').classList.add('hidden');
     $('mainWorkspace').classList.remove('blur-sm', 'pointer-events-none');
     renderAll();
@@ -414,7 +528,7 @@ async function enterHub(remote, code, nickname) {
     await touchPresence();
     await refresh();
     const joinedKey = `spikers_joined_${code}`;
-    if (!store.get(joinedKey)) {
+    if (code !== PUBLIC_CODE && !store.get(joinedKey)) {
         store.set(joinedKey, '1');
         await appendSystemMessage(`🏐 **${nickname}** зашёл в **${name}**.`);
     }
@@ -457,8 +571,10 @@ async function copyHubShareLink() {
 let membersCache = '';
 function renderMembersList() {
     const list = appState.members.length ? appState.members : (appState.user ? [appState.user] : []);
-    $('membersCountBadge').textContent = String(list.length);
-    const html = list.map(m => `
+    $('membersCountBadge').textContent = String(isPublic() ? appState.online || 1 : list.length);
+    const html = isPublic()
+        ? '<div class="p-2 text-[11px] text-zinc-400">Это канал: список подписчиков скрыт.</div>'
+        : list.map(m => `
         <div class="p-2 rounded-2xl bg-noirCard/70 border border-noirBorder flex items-center gap-2.5">
             ${buildMemberBadgeSvg(m.nickname, 'w-9 h-9')}
             <div class="min-w-0">
@@ -466,7 +582,7 @@ function renderMembersList() {
                 <div class="text-[10px] text-zinc-400 truncate">● В сети</div>
             </div>
         </div>
-    `).join('');
+        `).join('');
     if (html !== membersCache) $('membersListContainer').innerHTML = membersCache = html;
 }
 
@@ -489,10 +605,13 @@ function selectChannel(chId) {
             : 'w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-zinc-300 hover:bg-noirCard transition cursor-pointer';
     });
     renderChatFeed();
+    markRead(chId);
 }
 
 function updateHeaderTitle() {
-    $('headerTitleText').textContent = `${appState.hub?.name || '🏐 Spikers Flood 🏐'} — ${CHANNEL_LABELS[appState.channel]}`;
+    $('headerTitleText').textContent = isPublic()
+        ? appState.hub.name
+        : `${appState.hub?.name || '🏐 Spikers Flood 🏐'} — ${CHANNEL_LABELS[appState.channel]}`;
 }
 
 function switchView(viewName) {
@@ -504,6 +623,7 @@ function switchView(viewName) {
     const idle = base + 'bg-noirCard border border-noirBorder text-zinc-400 hover:text-white font-bold';
     $('topBtnChat').className = isChat ? active : idle;
     $('topBtnGuides').className = isChat ? idle : active;
+    if (isChat) markRead(appState.channel);
     closeAllDrawers();
 }
 
@@ -827,8 +947,8 @@ function messageHtml(msg) {
                     ${reactions}
                     <div class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-noirPanel border border-noirBorder text-xs">
                         ${REACTIONS.map(emo => `<button type="button" onclick="toggleReaction('${msg.id}', '${emo}')" class="hover:scale-125 transition cursor-pointer bw-icon">${emo}</button>`).join('')}
-                        <span class="text-zinc-700">|</span>
-                        <button type="button" onclick="setReplyTarget('${msg.id}')" class="text-[10px] font-bold text-zinc-300 hover:text-white cursor-pointer">Ответить</button>
+                        <span class="admin-only text-zinc-700">|</span>
+                        <button type="button" onclick="setReplyTarget('${msg.id}')" class="admin-only text-[10px] font-bold text-zinc-300 hover:text-white cursor-pointer">Ответить</button>
                     </div>
                 </div>
             </div>
@@ -914,7 +1034,7 @@ function renderGuidesList() {
                 <p class="text-xs text-zinc-300 leading-relaxed whitespace-pre-wrap break-words">${escapeHtml(g.body)}</p>
             </div>
             <button type="button" onclick="shareGuideToChat('${g.id}')"
-                class="self-start text-xs font-extrabold text-white underline hover:text-zinc-300 cursor-pointer">Обсудить в чате →</button>
+                class="admin-only self-start text-xs font-extrabold text-white underline hover:text-zinc-300 cursor-pointer">Обсудить в чате →</button>
         </div>
     `).join('');
     if (html !== guidesCache) $('guidesListContainer').innerHTML = guidesCache = html;
@@ -1162,7 +1282,7 @@ function escapeHtml(str) {
 
 // Функции, которые вызываются из onclick="..." в разметке
 Object.assign(window, {
-    answerQuiz, cancelVoice, leaveHub, setGateMode, clearReplyTarget, closeAllDrawers, closeModal,
+    openPublicChannel, toggleAdmin, onNotifyClick, answerQuiz, cancelVoice, leaveHub, setGateMode, clearReplyTarget, closeAllDrawers, closeModal,
     copyHubShareLink, finishVoice, hitSpikeBall, onPhotoSelected, onVideoSelected,
     openDrawer, openImageLightbox, openModal, pickTruthOrDare, playPvpCell, playVoiceClip,
     postQuizScoreToChat, postSpikeToChat, selectChannel, selectGame, sendMediaUrl,

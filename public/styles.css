@@ -53,3 +53,12 @@ body {
     height: 100vh;
     height: 100dvh;
 }
+
+/* Публичный канал: что видят подписчики и админы */
+body.readonly .admin-only,
+body.public-hub #chBtn-tactics,
+body.public-hub #chBtn-media,
+body:not(.public-hub) .public-only,
+body:not(.readonly) .reader-only {
+    display: none !important;
+}
