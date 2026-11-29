@@ -1,5 +1,6 @@
 import {
-    buildMessage, buildGuide, applyReaction, applyVote, newMatch, applyMove
+    buildMessage, buildGuide, applyReaction, applyVote, newMatch, applyMove,
+    newInviteCode, normalizeInvite, cleanHubName
 } from '../public/shared.js';
 
 const MAX_BODY_CHARS = 1_600_000;
@@ -34,16 +35,24 @@ async function readBody(request) {
     return { ...body, author: { id: await publicId(token), nickname } };
 }
 
-const insert = (db, kind, item) =>
-    db.prepare('INSERT INTO items (id, kind, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
-        .bind(item.id, kind, JSON.stringify(item), item.createdAt, Date.now())
+// Хаб по коду приглашения; без верного кода доступа к данным нет
+async function findHub(db, invite) {
+    const hub = await db.prepare('SELECT code, name, admin_id FROM hubs WHERE code = ?')
+        .bind(normalizeInvite(invite)).first();
+    if (!hub) throw new HttpError(404, 'Хаб с таким кодом приглашения не найден');
+    return hub;
+}
+
+const insert = (db, hub, kind, item) =>
+    db.prepare('INSERT INTO items (id, hub, kind, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .bind(item.id, hub, kind, JSON.stringify(item), item.createdAt, Date.now())
         .run();
 
 // Изменение записи с защитой от одновременных правок (оптимистичная блокировка)
-async function modify(db, id, kind, change) {
+async function modify(db, hub, id, kind, change) {
     for (let attempt = 0; attempt < 5; attempt++) {
-        const row = await db.prepare('SELECT data, version FROM items WHERE id = ? AND kind = ?')
-            .bind(id, kind).first();
+        const row = await db.prepare('SELECT data, version FROM items WHERE id = ? AND hub = ? AND kind = ?')
+            .bind(id, hub, kind).first();
         if (!row) throw new HttpError(404, 'Запись не найдена');
         const item = JSON.parse(row.data);
         const extra = change(item);
@@ -55,44 +64,43 @@ async function modify(db, id, kind, change) {
     throw new HttpError(409, 'Слишком много одновременных действий, повторите');
 }
 
-async function handleAction(db, { action, payload = {}, author }) {
+async function handleAction(db, hub, { action, payload = {}, author }) {
+    const pvpId = `pvp:${hub}`; // в каждом хабе одна активная дуэль
     if (action === 'message') {
-        await insert(db, 'message', buildMessage(payload, author));
+        await insert(db, hub, 'message', buildMessage(payload, author));
     } else if (action === 'guide') {
-        await insert(db, 'guide', buildGuide(payload, author));
+        await insert(db, hub, 'guide', buildGuide(payload, author));
     } else if (action === 'react') {
-        await modify(db, String(payload.id), 'message', m => { applyReaction(m, payload.emoji, author.id); });
+        await modify(db, hub, String(payload.id), 'message', m => { applyReaction(m, payload.emoji, author.id); });
     } else if (action === 'vote') {
-        await modify(db, String(payload.id), 'message', m => { applyVote(m, payload.option, author.id); });
+        await modify(db, hub, String(payload.id), 'message', m => { applyVote(m, payload.option, author.id); });
     } else if (action === 'pvp_start') {
-        // в хабе одна активная дуэль, она хранится в строке с id = 'pvp'
         const match = newMatch(payload.vsBot, author);
-        const now = Date.now();
         await db.prepare(
-            `INSERT INTO items (id, kind, data, created_at, updated_at) VALUES ('pvp', 'pvp', ?1, ?2, ?2)
-             ON CONFLICT(id) DO UPDATE SET data = ?1, updated_at = ?2, version = version + 1`
-        ).bind(JSON.stringify(match), now).run();
+            `INSERT INTO items (id, hub, kind, data, created_at, updated_at) VALUES (?1, ?2, 'pvp', ?3, ?4, ?4)
+             ON CONFLICT(id) DO UPDATE SET data = ?3, updated_at = ?4, version = version + 1`
+        ).bind(pvpId, hub, JSON.stringify(match), Date.now()).run();
     } else if (action === 'pvp_move') {
-        const announce = await modify(db, 'pvp', 'pvp', m => applyMove(m, payload.cell, author));
-        if (announce) await insert(db, 'message', buildMessage({ type: 'system', text: announce }, author));
+        const announce = await modify(db, hub, pvpId, 'pvp', m => applyMove(m, payload.cell, author));
+        if (announce) await insert(db, hub, 'message', buildMessage({ type: 'system', text: announce }, author));
     } else {
         throw new HttpError(400, 'Неизвестное действие');
     }
 }
 
-async function getState(db, since) {
+async function getState(db, hub, since) {
     const now = Date.now();
     // запас 5 секунд, чтобы не потерять записи, сделанные во время предыдущего запроса
     const from = since > 0 ? since - 5000 : 0;
     const select = (kind, limit) =>
-        db.prepare('SELECT data FROM items WHERE kind = ? AND updated_at > ? ORDER BY created_at DESC LIMIT ?')
-            .bind(kind, from, limit);
+        db.prepare('SELECT data FROM items WHERE hub = ? AND kind = ? AND updated_at > ? ORDER BY created_at DESC LIMIT ?')
+            .bind(hub, kind, from, limit);
     const [messages, guides, pvp, members] = await db.batch([
         select('message', 100),
         select('guide', 100),
         select('pvp', 1),
-        db.prepare('SELECT id, nickname FROM members WHERE last_seen > ? ORDER BY nickname LIMIT 200')
-            .bind(now - 120000)
+        db.prepare('SELECT id, nickname FROM members WHERE hub = ? AND last_seen > ? ORDER BY nickname LIMIT 200')
+            .bind(hub, now - 120000)
     ]);
     const parse = r => r.results.map(row => JSON.parse(row.data));
     return {
@@ -109,26 +117,34 @@ async function route(request, env) {
     const { pathname } = url;
 
     if (pathname === '/api/config' && request.method === 'GET') {
-        return json({ db: Boolean(env.DB), codeRequired: Boolean(env.HUB_CODE) });
+        return json({ db: Boolean(env.DB) });
     }
     if (!env.DB) throw new HttpError(503, 'База данных не подключена');
-    if (env.HUB_CODE && request.headers.get('X-Hub-Code') !== encodeURIComponent(env.HUB_CODE)) {
-        throw new HttpError(401, 'Неверный код доступа. Нажмите «Войти» и введите его снова.');
-    }
 
+    if (pathname === '/api/hubs' && request.method === 'POST') {
+        const { name, author } = await readBody(request);
+        const code = newInviteCode();
+        await env.DB.prepare('INSERT INTO hubs (code, name, admin_id, created_at) VALUES (?, ?, ?, ?)')
+            .bind(code, cleanHubName(name), author.id, Date.now()).run();
+        return json({ code });
+    }
     if (pathname === '/api/state' && request.method === 'GET') {
-        return json(await getState(env.DB, Number(url.searchParams.get('since')) || 0));
+        const hub = await findHub(env.DB, decodeURIComponent(request.headers.get('X-Invite') || ''));
+        return json(await getState(env.DB, hub.code, Number(url.searchParams.get('since')) || 0));
     }
     if (pathname === '/api/presence' && request.method === 'POST') {
-        const { author } = await readBody(request);
+        const { invite, author } = await readBody(request);
+        const hub = await findHub(env.DB, invite);
         await env.DB.prepare(
-            `INSERT INTO members (id, nickname, last_seen) VALUES (?1, ?2, ?3)
-             ON CONFLICT(id) DO UPDATE SET nickname = ?2, last_seen = ?3`
-        ).bind(author.id, author.nickname, Date.now()).run();
-        return json({ id: author.id });
+            `INSERT INTO members (hub, id, nickname, last_seen) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(hub, id) DO UPDATE SET nickname = ?3, last_seen = ?4`
+        ).bind(hub.code, author.id, author.nickname, Date.now()).run();
+        return json({ id: author.id, hubName: hub.name, isAdmin: hub.admin_id === author.id });
     }
     if (pathname === '/api/action' && request.method === 'POST') {
-        await handleAction(env.DB, await readBody(request));
+        const body = await readBody(request);
+        const hub = await findHub(env.DB, body.invite);
+        await handleAction(env.DB, hub.code, body);
         return json({ ok: true });
     }
     throw new HttpError(404, 'Не найдено');
@@ -148,4 +164,3 @@ export default {
         }
     }
 };
-          
