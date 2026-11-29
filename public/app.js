@@ -1,10 +1,10 @@
 import {
     CHANNELS, REACTIONS, MAX_MEDIA_CHARS,
-    buildMessage, buildGuide, applyReaction, applyVote, newMatch, applyMove
+    buildMessage, buildGuide, applyReaction, applyVote, newMatch, applyMove,
+    randomHex, newInviteCode, normalizeInvite, cleanHubName
 } from './shared.js';
 
 // ==================== БАЗОВЫЕ ДАННЫЕ ХАБА ====================
-const HUB_NAME = '🏐 Spikers Flood 🏐';
 const STORAGE_KEY = 'spikers_flood_v2';
 const CHANNEL_LABELS = { general: '#общий-флуд', tactics: '#тактика-и-билды', media: '#медиа-архив' };
 const POLL_MS = 6000;       // опрос сервера
@@ -61,12 +61,24 @@ const DARES_BANK = [
 ];
 
 // ==================== СОСТОЯНИЕ ПРИЛОЖЕНИЯ ====================
-// token — секрет вкладки; сервер превращает его в публичный id участника
+// Хранилище может быть недоступно (приватный режим, предпросмотр файла) — тогда держим в памяти
+const memory = new Map();
+const store = {
+    get(key) {
+        try { return localStorage.getItem(key) ?? memory.get(key) ?? null; } catch { return memory.get(key) ?? null; }
+    },
+    set(key, value) {
+        memory.set(key, value);
+        try { localStorage.setItem(key, value); } catch { /* останется в памяти */ }
+    }
+};
+
+// token — секрет этого браузера; сервер превращает его в публичный id участника
 function readToken() {
-    let token = sessionStorage.getItem('spikers_token');
+    let token = store.get('spikers_token');
     if (!token) {
-        token = crypto.randomUUID();
-        sessionStorage.setItem('spikers_token', token);
+        token = randomHex();
+        store.set('spikers_token', token);
     }
     return token;
 }
@@ -74,8 +86,8 @@ function readToken() {
 const appState = {
     token: readToken(),
     user: null,           // { id, nickname }
+    hub: null,            // { code, name, isAdmin }
     remote: false,        // true — подключена база данных на сервере
-    hubCode: localStorage.getItem('spikers_hub_code') || '',
     since: 0,
     channel: 'general',
     replyTarget: null,
@@ -109,20 +121,24 @@ function buildMemberBadgeSvg(nickname, sizeClass = 'w-10 h-10') {
 // ==================== ХРАНИЛИЩЕ: СЕРВЕР (D1) ИЛИ БРАУЗЕР ====================
 const bus = 'BroadcastChannel' in window ? new BroadcastChannel('spikers_flood_bus') : null;
 
-function readLocal() {
-    const empty = { messages: [], guides: [], members: [], pvp: null };
+const hubKey = (code) => `${STORAGE_KEY}_${code}`;
+
+function readLocal(code = appState.hub.code) {
     try {
-        return { ...empty, ...JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') };
+        return JSON.parse(store.get(hubKey(code)));
     } catch {
-        return empty;
+        return null;
     }
 }
 
-function writeLocal(db) {
+function writeLocal(db, code = appState.hub.code) {
+    const value = JSON.stringify(db);
     try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
-    } catch {
-        throw new Error('Память браузера заполнена — файл не сохранён.');
+        localStorage.setItem(hubKey(code), value);
+        memory.delete(hubKey(code));
+    } catch (err) {
+        if (err.name === 'QuotaExceededError') throw new Error('Память браузера заполнена — файл не сохранён.');
+        memory.set(hubKey(code), value);
     }
     bus?.postMessage('changed');
 }
@@ -130,10 +146,7 @@ function writeLocal(db) {
 async function api(path, body) {
     const res = await fetch(path, {
         method: body ? 'POST' : 'GET',
-        headers: {
-            'Content-Type': 'application/json',
-            'X-Hub-Code': encodeURIComponent(appState.hubCode)
-        },
+        headers: { 'Content-Type': 'application/json', 'X-Invite': encodeURIComponent(appState.hub?.code || '') },
         body: body ? JSON.stringify(body) : undefined
     });
     const data = await res.json().catch(() => ({}));
@@ -168,7 +181,7 @@ function applyLocal(action, payload) {
 async function send(action, payload) {
     if (!appState.user) return false;
     try {
-        if (appState.remote) await api('/api/action', { action, payload, token: appState.token, nickname: appState.user.nickname });
+        if (appState.remote) await api('/api/action', { action, payload, invite: appState.hub.code, token: appState.token, nickname: appState.user.nickname });
         else applyLocal(action, payload);
         await refresh(); // сбой обновления не считается сбоем отправки
         return true;
@@ -193,8 +206,10 @@ function sync() {
 
 async function doSync() {
     if (!appState.user) return;
+    const { hub } = appState;
     if (appState.remote) {
         const data = await api(`/api/state?since=${appState.since}`);
+        if (hub !== appState.hub) return; // пока шёл запрос, сменили хаб
         appState.since = data.now;
         appState.messages = mergeById(appState.messages, data.messages).slice(-300);
         appState.guides = mergeById(appState.guides, data.guides);
@@ -202,6 +217,7 @@ async function doSync() {
         appState.members = data.members;
     } else {
         const db = readLocal();
+        if (!db) return;
         appState.messages = db.messages;
         appState.guides = [...db.guides].reverse();
         appState.pvp = db.pvp;
@@ -214,9 +230,10 @@ async function doSync() {
 async function touchPresence() {
     if (!appState.user) return;
     if (appState.remote) {
-        await api('/api/presence', { token: appState.token, nickname: appState.user.nickname });
+        await api('/api/presence', { invite: appState.hub.code, token: appState.token, nickname: appState.user.nickname });
     } else {
         const db = readLocal();
+        if (!db) return;
         db.members = db.members.filter(m => m.id !== appState.user.id && Date.now() - m.lastSeen < 120000);
         db.members.push({ ...appState.user, lastSeen: Date.now() });
         writeLocal(db);
@@ -228,7 +245,7 @@ function setSyncStatus(text) {
 }
 
 function onlineStatus() {
-    return appState.remote ? 'Общий хаб • синхронизация онлайн' : 'Локальный режим • только этот браузер';
+    return appState.remote ? 'Приватный хаб • синхронизация онлайн' : 'Локальный режим • только этот браузер';
 }
 
 async function refresh() {
@@ -251,9 +268,14 @@ function init() {
     renderPvpGrid();
     renderQuizQuestion();
     initSpikeCanvas();
-    $('entryNicknameInput').value = localStorage.getItem('spikers_nickname') || '';
+    const nickname = store.get('spikers_nickname') || '';
+    $('joinNicknameInput').value = nickname;
+    $('createNicknameInput').value = nickname;
+    const invite = new URLSearchParams(location.search).get('invite');
+    $('inviteCodeInput').value = normalizeInvite(invite || store.get('spikers_invite'));
 
-    $('nicknameEntryForm').addEventListener('submit', handleNicknameEntry);
+    $('joinHubForm').addEventListener('submit', handleJoinHub);
+    $('createHubForm').addEventListener('submit', handleCreateHub);
     $('chatForm').addEventListener('submit', handleSendText);
     $('pollForm').addEventListener('submit', handleCreatePoll);
     $('guideForm').addEventListener('submit', handleCreateGuide);
@@ -274,81 +296,140 @@ function init() {
     });
 }
 
-// ==================== ВХОД ПО НИКНЕЙМУ И ССЫЛКА ДЛЯ ДРУЗЕЙ ====================
-function showEntryAlert(msg) {
-    $('entryAlertText').textContent = msg;
-    $('entryAlertBox').classList.remove('hidden');
+// ==================== ЭКРАН ВХОДА: ПРИГЛАШЕНИЕ ИЛИ НОВЫЙ ХАБ ====================
+function showGateAlert(msg) {
+    $('gateAlertText').textContent = msg;
+    $('gateAlertBox').classList.remove('hidden');
 }
 
-// Узнаём у сервера, есть ли база и нужен ли код доступа
-async function connect() {
-    let config;
+function setGateMode(mode) {
+    const base = 'py-2.5 px-3 rounded-2xl text-xs sm:text-sm transition cursor-pointer ';
+    const active = base + 'font-extrabold bg-white text-black';
+    const idle = base + 'font-bold bg-noirCard text-zinc-400 hover:text-white border border-noirBorder';
+    const join = mode === 'join';
+    $('tabJoinHub').className = join ? active : idle;
+    $('tabCreateHub').className = join ? idle : active;
+    $('joinHubForm').classList.toggle('hidden', !join);
+    $('createHubForm').classList.toggle('hidden', join);
+    $('gateAlertBox').classList.add('hidden');
+}
+
+// Есть ли на сервере база. Без неё (или в предпросмотре файла) всё хранится в браузере.
+async function detectRemote() {
+    if (window.SPIKERS_STANDALONE || location.protocol === 'file:') return false;
+    let res;
     try {
-        const res = await fetch('/api/config');
-        if (res.status === 404) return { remote: false, userId: appState.token }; // обычный статический хостинг
-        if (!res.ok) throw new Error();
-        config = await res.json();
+        res = await fetch('/api/config');
     } catch {
         throw new Error('Не удалось связаться с сервером. Проверьте интернет и попробуйте ещё раз.');
     }
-    if (!config.db) return { remote: false, userId: appState.token };
-
-    if (config.codeRequired && !appState.hubCode) {
-        appState.hubCode = (window.prompt('Код доступа к хабу:') || '').trim();
-    }
-    try {
-        const { id } = await api('/api/presence', { token: appState.token, nickname: appState.pendingNickname });
-        localStorage.setItem('spikers_hub_code', appState.hubCode);
-        return { remote: true, userId: id };
-    } catch (err) {
-        if (err.status === 401) appState.hubCode = '';
-        throw err;
-    }
+    if (res.status === 404) return false; // обычный статический хостинг
+    if (!res.ok) throw new Error('Сервер временно недоступен, попробуйте ещё раз.');
+    return Boolean((await res.json()).db);
 }
 
 let entering = false;
-async function handleNicknameEntry(e) {
-    e.preventDefault();
+async function submitGate(action) {
     if (entering) return;
-    $('entryAlertBox').classList.add('hidden');
-    const nickname = $('entryNicknameInput').value.trim();
-    if (!nickname) return showEntryAlert('Введите ваш никнейм для входа в хаб.');
-
     entering = true;
+    $('gateAlertBox').classList.add('hidden');
     try {
-        appState.pendingNickname = nickname;
-        const { remote, userId } = await connect();
-        const isFirstEnter = !sessionStorage.getItem('spikers_joined');
-        appState.remote = remote;
-        appState.user = { id: userId, nickname };
-        localStorage.setItem('spikers_nickname', nickname);
-
-        $('sidebarHubName').textContent = HUB_NAME;
-        $('sidebarActiveUser').textContent = `Участник: ${nickname}`;
-        $('sidebarUserAvatar').innerHTML = buildMemberBadgeSvg(nickname, 'w-11 h-11');
-        updateHeaderTitle();
-        $('entryOverlay').classList.add('hidden');
-        $('mainWorkspace').classList.remove('blur-sm', 'pointer-events-none');
-
-        await touchPresence();
-        await refresh();
-        if (isFirstEnter) {
-            sessionStorage.setItem('spikers_joined', '1');
-            await appendSystemMessage(`🏐 **${nickname}** зашёл в **${HUB_NAME}**.`);
-        }
+        await action();
     } catch (err) {
-        showEntryAlert(err.message);
+        showGateAlert(err.message);
     } finally {
         entering = false;
     }
 }
 
-function changeNickname() {
+function handleJoinHub(e) {
+    e.preventDefault();
+    submitGate(async () => {
+        const code = normalizeInvite($('inviteCodeInput').value);
+        const nickname = $('joinNicknameInput').value.trim();
+        if (!code || !nickname) throw new Error('Введите код приглашения и никнейм.');
+        await enterHub(await detectRemote(), code, nickname);
+    });
+}
+
+function handleCreateHub(e) {
+    e.preventDefault();
+    submitGate(async () => {
+        const name = cleanHubName($('createHubNameInput').value);
+        const nickname = $('createNicknameInput').value.trim();
+        if (!nickname) throw new Error('Введите никнейм админа.');
+        const remote = await detectRemote();
+        let code;
+        if (remote) {
+            ({ code } = await api('/api/hubs', { name, token: appState.token, nickname }));
+        } else {
+            code = newInviteCode();
+            writeLocal({ name, adminId: appState.token, messages: [], guides: [], members: [], pvp: null }, code);
+        }
+        // если вход сорвётся, код останется в форме «Войти»
+        $('inviteCodeInput').value = code;
+        $('joinNicknameInput').value = nickname;
+        setGateMode('join');
+        await enterHub(remote, code, nickname);
+        showToast(`👑 Хаб создан! Код приглашения: ${code}`);
+    });
+}
+
+async function enterHub(remote, code, nickname) {
+    let userId = appState.token;
+    let name;
+    let isAdmin;
+    if (remote) {
+        ({ id: userId, hubName: name, isAdmin } = await api('/api/presence', { invite: code, token: appState.token, nickname }));
+    } else {
+        const db = readLocal(code);
+        if (!db) throw new Error('Хаб с таким кодом не найден. Без базы данных он виден только в браузере, где был создан.');
+        name = db.name;
+        isAdmin = db.adminId === userId;
+    }
+
+    const switched = appState.hub?.code !== code || appState.remote !== remote;
+    if (switched) {
+        Object.assign(appState, { messages: [], guides: [], members: [], pvp: null, since: 0, channel: 'general' });
+        feedChannel = null;
+        clearReplyTarget();
+        selectChannel('general');
+    }
+    appState.remote = remote;
+    if (switched) appState.hub = { code, name, isAdmin };
+    appState.user = { id: userId, nickname };
+    store.set('spikers_nickname', nickname);
+    store.set('spikers_invite', code);
+
+    $('sidebarHubName').textContent = name;
+    $('sidebarActiveUser').textContent = `${isAdmin ? '👑 Админ' : 'Участник'}: ${nickname}`;
+    $('sidebarUserAvatar').innerHTML = buildMemberBadgeSvg(nickname, 'w-11 h-11');
+    $('sidebarInviteCode').textContent = code;
+    $('chatInput').placeholder = `Написать сообщение в ${name}...`;
+    updateHeaderTitle();
+    $('gatekeeperOverlay').classList.add('hidden');
+    $('mainWorkspace').classList.remove('blur-sm', 'pointer-events-none');
+    renderAll();
+
+    await touchPresence();
+    await refresh();
+    const joinedKey = `spikers_joined_${code}`;
+    if (!store.get(joinedKey)) {
+        store.set(joinedKey, '1');
+        await appendSystemMessage(`🏐 **${nickname}** зашёл в **${name}**.`);
+    }
+}
+
+// Возврат на экран входа: сменить ник или хаб
+function leaveHub() {
     if (!appState.user) return;
-    $('entryNicknameInput').value = appState.user.nickname;
-    $('entryAlertBox').classList.add('hidden');
+    $('inviteCodeInput').value = appState.hub.code;
+    $('joinNicknameInput').value = appState.user.nickname;
+    setGateMode('join');
+    appState.user = null; // останавливает опрос и отметку «в сети»
+    appState.hub = null;
     $('mainWorkspace').classList.add('blur-sm', 'pointer-events-none');
-    $('entryOverlay').classList.remove('hidden');
+    $('gatekeeperOverlay').classList.remove('hidden');
     closeAllDrawers();
 }
 
@@ -362,12 +443,13 @@ function showToast(text) {
 }
 
 async function copyHubShareLink() {
-    const url = `${window.location.origin}${window.location.pathname}`;
+    if (!appState.hub) return;
+    const url = `${window.location.origin}${window.location.pathname}?invite=${appState.hub.code}`;
     try {
         await navigator.clipboard.writeText(url);
-        showToast('✔ Ссылка на хаб скопирована!');
+        showToast(appState.remote ? '✔ Ссылка-приглашение скопирована!' : 'Скопировано. На других устройствах заработает после подключения базы.');
     } catch {
-        window.prompt('Скопируйте ссылку на хаб:', url);
+        window.prompt('Скопируйте ссылку-приглашение:', url);
     }
 }
 
@@ -410,7 +492,7 @@ function selectChannel(chId) {
 }
 
 function updateHeaderTitle() {
-    $('headerTitleText').textContent = `${HUB_NAME} — ${CHANNEL_LABELS[appState.channel]}`;
+    $('headerTitleText').textContent = `${appState.hub?.name || '🏐 Spikers Flood 🏐'} — ${CHANNEL_LABELS[appState.channel]}`;
 }
 
 function switchView(viewName) {
@@ -1080,7 +1162,7 @@ function escapeHtml(str) {
 
 // Функции, которые вызываются из onclick="..." в разметке
 Object.assign(window, {
-    answerQuiz, cancelVoice, changeNickname, clearReplyTarget, closeAllDrawers, closeModal,
+    answerQuiz, cancelVoice, leaveHub, setGateMode, clearReplyTarget, closeAllDrawers, closeModal,
     copyHubShareLink, finishVoice, hitSpikeBall, onPhotoSelected, onVideoSelected,
     openDrawer, openImageLightbox, openModal, pickTruthOrDare, playPvpCell, playVoiceClip,
     postQuizScoreToChat, postSpikeToChat, selectChannel, selectGame, sendMediaUrl,

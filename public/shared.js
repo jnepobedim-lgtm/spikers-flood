@@ -7,8 +7,25 @@ export const MAX_MEDIA_CHARS = 1_500_000; // строка в D1 не может 
 
 const clip = (value, max) => String(value ?? '').trim().slice(0, max);
 
+export function randomHex(bytes = 16) {
+    return [...crypto.getRandomValues(new Uint8Array(bytes))].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
 export function newId(prefix) {
-    return `${prefix}_${crypto.randomUUID().replace(/-/g, '')}`;
+    return `${prefix}_${randomHex()}`;
+}
+
+export function newInviteCode() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 символа, без похожих 0/O и 1/I
+    return 'SPIKE-' + [...crypto.getRandomValues(new Uint8Array(8))].map(b => chars[b % 32]).join('');
+}
+
+export function normalizeInvite(value) {
+    return String(value ?? '').trim().toUpperCase().slice(0, 20);
+}
+
+export function cleanHubName(value) {
+    return requireValue(clip(value, 32), 'Введите название хаба');
 }
 
 function requireValue(value, message) {
